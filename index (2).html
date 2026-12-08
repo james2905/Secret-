@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chuchote</title>
+<style>
+:root{color-scheme:light;--fond:#fff1f6;--carte:#fff;--encre:#2a1030;--accent:#c2186a}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--fond:#1b0d20;--carte:#2d1834;--encre:#ffeaf4;--accent:#d62f7e}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--fond);color:var(--encre);font-family:system-ui,sans-serif}
+main{max-width:440px;margin:auto}
+.carte{background:var(--carte);border-radius:18px;padding:18px;margin-bottom:12px;overflow-wrap:anywhere}
+input,textarea,button{font:inherit;border-radius:12px;padding:11px;border:2px solid var(--accent);background:transparent;color:inherit;margin-top:8px}
+input,textarea{width:100%}
+button{background:var(--accent);color:#fff;cursor:pointer;margin-right:6px}
+img{width:96px;height:96px;border-radius:50%;object-fit:cover}
+</style>
+</head>
+<body>
+<main id="vue"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// À REMPLIR
+const URL_SUPABASE='https://zjxisafvdioissaigkvb.supabase.co';
+const CLE_ANON='sb_publishable_HdooF-e1dIc-UYIO4fgy5g_E5u-ve84';
+const PAIEMENT='Envoie 500 FCFA par Mobile Money au 6XX XXX XXX avec la référence ';
+
+const db=supabase.createClient(URL_SUPABASE,CLE_ANON);
+const vue=document.getElementById('vue');
+const cible=new URLSearchParams(location.search).get('u');
+function el(tag,texte,parent){const e=document.createElement(tag);if(texte)e.textContent=texte;parent.appendChild(e);return e}
+function carte(){const c=el('div','',vue);c.className='carte';return c}
+function champ(tag,aide,p,type){const e=el(tag,'',p);e.placeholder=aide;e.setAttribute('aria-label',aide);if(type)e.type=type;return e}
+function bouton(t,p,f){const b=el('button',t,p);b.onclick=async()=>{b.disabled=true;try{await f()}catch(e){alert(e.message)}b.disabled=false};return b}
+async function ok(requete){const{data,error}=await requete;if(error)throw error;return data}
+function avatar(src,p){if(src){const i=el('img','',p);i.src=src;i.alt='Photo de profil'}}
+async function reduire(fichier){
+  const img=await createImageBitmap(fichier),c=document.createElement('canvas'),m=Math.min(img.width,img.height);
+  c.width=c.height=320;
+  c.getContext('2d').drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,320,320);
+  return c.toDataURL('image/jpeg',.8);
+}
+
+async function pageEnvoi(){
+  const p=await ok(db.from('profiles').select('pseudo,photo').eq('pseudo',cible).maybeSingle());
+  const c=carte();
+  if(!p){el('p','Ce lien n’existe pas.',c);return}
+  avatar(p.photo,c);el('h2','Écris à '+p.pseudo,c);
+  const de=champ('input','Ton nom ou pseudo (obligatoire)',c);de.maxLength=40;
+  const t=champ('textarea','Ton message',c);t.maxLength=500;t.rows=4;
+  el('p',p.pseudo+' peut payer pour voir le nom que tu indiques. Si ton message est signalé, notre équipe peut voir le message et ton nom.',c);
+  bouton('Envoyer',c,async()=>{
+    await ok(db.rpc('envoyer',{p_pseudo:cible,p_de:de.value,p_texte:t.value}));
+    de.value=t.value='';alert('Message envoyé ✅');
+  });
+  bouton('Créer mon propre lien',c,()=>location.href=location.pathname);
+}
+
+function pageConnexion(){
+  const c=carte();el('h2','Chuchote 💌',c);
+  const n=champ('input','Pseudo (3 à 20 lettres ou chiffres)',c);
+  const m=champ('input','Mot de passe (6 caractères minimum)',c,'password');
+  el('p','Photo (facultatif, visible via ton lien)',c);
+  const f=champ('input','Photo',c,'file');f.accept='image/*';
+  const ids=()=>{
+    const pseudo=n.value.trim().toLowerCase();
+    if(!/^[a-z0-9_]{3,20}$/.test(pseudo))throw new Error('Pseudo invalide');
+    return{pseudo,email:pseudo+'@chuchote.app',password:m.value};
+  };
+  bouton('Créer mon compte',c,async()=>{
+    const{pseudo,email,password}=ids();
+    const photo=f.files[0]?await reduire(f.files[0]):null;
+    const d=await ok(db.auth.signUp({email,password}));
+    await ok(db.from('profiles').insert({id:d.user.id,pseudo,photo}));
+    afficher();
+  });
+  bouton('Me connecter',c,async()=>{
+    const{email,password}=ids();
+    await ok(db.auth.signInWithPassword({email,password}));
+    afficher();
+  });
+}
+
+async function pageBoite(id){
+  const p=await ok(db.from('profiles').select('pseudo,photo').eq('id',id).single());
+  const h=carte();avatar(p.photo,h);el('h2',p.pseudo,h);
+  const lien=location.origin+location.pathname+'?u='+p.pseudo;
+  el('p',lien,h);
+  bouton('Copier mon lien',h,()=>navigator.clipboard.writeText(lien));
+  bouton('Actualiser',h,afficher);
+  bouton('Déconnexion',h,async()=>{await db.auth.signOut();afficher()});
+  const agir=async(i,a)=>{await ok(db.rpc('agir',{p_id:i,p_action:a}));afficher()};
+  for(const x of await ok(db.rpc('boite'))){
+    const c=carte();el('p',x.texte,c);
+    el('p',x.de?'Nom indiqué (non vérifié) : '+x.de:'Nom caché 🙈',c);
+    if(!x.de)bouton(x.demande?'Paiement en attente':'Voir le nom (payant)',c,async()=>{alert(PAIEMENT+x.id);await agir(x.id,'payer')});
+    bouton(x.signale?'Signalé':'Signaler',c,()=>agir(x.id,'signaler'));
+    bouton('Supprimer',c,()=>agir(x.id,'supprimer'));
+  }
+  if(await ok(db.rpc('est_admin'))){
+    el('h2','Admin 🔔',vue);
+    for(const a of await ok(db.rpc('admin_liste'))){
+      const c=carte();el('p','Réf. '+a.id+' · boîte de '+a.pseudo,c);
+      if(a.a_valider)bouton('Valider le paiement',c,()=>agir(a.id,'valider'));
+      if(a.signale){el('p','Signalé, de '+a.de+' : '+a.texte,c);bouton('Supprimer',c,()=>agir(a.id,'supprimer'))}
+    }
+  }
+}
+
+async function afficher(){
+  vue.textContent='';
+  try{
+    if(cible)return await pageEnvoi();
+    const{data}=await db.auth.getSession();
+    if(data.session)await pageBoite(data.session.user.id);else pageConnexion();
+  }catch(e){el('p','Erreur : '+e.message,vue)}
+}
+afficher();
+</script>
+</body>
+</html>
